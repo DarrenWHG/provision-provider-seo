@@ -18,7 +18,7 @@ This provision category defines functions to create and manage SEO service accou
 
 ## Requirements
 
-- PHP 8.3, 8.4 or 8.5
+- PHP 8.4 or 8.5
 - Laravel 13 (`illuminate/*` ^13.0)
 - [upmind/provision-provider-base](https://packagist.org/packages/upmind/provision-provider-base) v5
 
