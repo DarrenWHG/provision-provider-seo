@@ -9,7 +9,8 @@ All notable changes to the package will be documented in this file.
 - Scope RankingCoach suspend()/unSuspend()/terminate()/getStatus() to a single subscription
   for addon services, leaving the customer's other subscriptions untouched
 - Fix RankingCoach changePackage() replacing an addon subscription instead of the base one
-- Reject changePackage() on an addon service, which `subscription_update` cannot express
+- Support RankingCoach changePackage() on an addon service, to move between ads budget
+  tiers, targeting that subscription alone and keeping the service's own identifier
 - Make RankingCoach create() idempotent for addons, so a retried request cannot duplicate
   a billable subscription
 - Normalise whitespace in customer name before deriving RankingCoach firstname/lastname

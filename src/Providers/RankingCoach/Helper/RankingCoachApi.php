@@ -143,10 +143,11 @@ class RankingCoachApi
 
         // A create that timed out may have landed anyway, and activating a second
         // time would leave the customer paying for two of the same subscription.
-        foreach ((array) ($account['subscriptions'] ?? []) as $subscription) {
-            if (($subscription['subscription_external_id'] ?? '') === $serviceId) {
-                return $identifier;
-            }
+        // A cancelled one does not count: the service may be being re-provisioned.
+        $existing = $this->subscriptionsFor($account, $serviceId)[0] ?? null;
+
+        if (($existing['status'] ?? null) === 'active') {
+            return $identifier;
         }
 
         $this->activateUser(
@@ -253,17 +254,19 @@ class RankingCoachApi
     {
         $identifier = AccountIdentifier::parse($username);
 
-        // subscription_update replaces a subscription rather than adding one, so
-        // running it against an addon would consume the base subscription.
+        $package = $this->findPackage($planId);
+
+        $account = $this->getAccountData($identifier->userId);
+
         if ($identifier->isAddon()) {
-            throw ProvisionFunctionError::create('Changing the package of an addon subscription is not supported');
+            $this->changeAddonPackage($identifier, $account, $package);
+
+            return;
         }
 
         $userId = $identifier->userId;
 
-        $subscriptionId = (int) $this->findPackage($planId)['id'];
-
-        $account = $this->getAccountData($userId);
+        $subscriptionId = (int) $package['id'];
 
         $currentSubscription = $this->findBaseSubscription($account);
 
@@ -288,6 +291,33 @@ class RankingCoachApi
         $this->makeRequest('subscription_update', $body);
     }
 
+    /**
+     * Move an addon service between tiers, e.g. a 100 ads budget to a 250 one.
+     *
+     * Identifying the subscription by its external ID updates that subscription
+     * alone; identifying it by plan and project, as the base path does, could match
+     * the wrong one on a user holding several. The replacement inherits the external
+     * ID, because new_subscription_external_id is omitted, so the service stays
+     * addressable under the same username afterwards.
+     *
+     * @throws GuzzleException
+     */
+    private function changeAddonPackage(AccountIdentifier $identifier, array $account, array $package): void
+    {
+        if (($package['ads_budget'] ?? null) === null) {
+            throw ProvisionFunctionError::create('An addon service can only be moved to another addon package')
+                ->withData(['package' => $package['name'] ?? null]);
+        }
+
+        $subscription = $this->findSubscription($account, $identifier->subscriptionId);
+
+        $this->makeRequest('subscription_update', [
+            'external_id' => $identifier->userId,
+            'subscription_external_id' => $identifier->subscriptionId,
+            'subscription_id' => (int) $subscription['id'],
+            'update_subscription_id' => (int) $package['id'],
+        ]);
+    }
 
     /**
      * @param string $username
@@ -383,46 +413,61 @@ class RankingCoachApi
     }
 
     /**
-     * The subscription the user's own service is sold on: the newest, preferring an
-     * active one.
+     * The subscription the user's own service is sold on.
      *
      * Addon subscriptions are excluded, because they belong to another service and
-     * `subscription_update` would replace rather than add, destroying it. Only an
-     * addon carries an external ID, which Ranking Coach returns as an empty string
-     * (not null) when there is none.
+     * replacing one would destroy it. Only an addon carries an external ID, which
+     * Ranking Coach returns as an empty string (not null) when there is none.
      *
      * @return array|null Null when the user has no subscription of their own
      */
     private function findBaseSubscription(array $account): ?array
     {
-        $base = array_values(array_filter(
-            (array) ($account['subscriptions'] ?? []),
-            function (array $subscription): bool {
-                return ($subscription['subscription_external_id'] ?? '') === '';
-            }
-        ));
-
-        // "created" is a Y-m-d H:i:s string, which sorts chronologically as it stands.
-        usort($base, function (array $a, array $b): int {
-            return [$b['status'] === 'active', $b['created']] <=> [$a['status'] === 'active', $a['created']];
-        });
-
-        return $base[0] ?? null;
+        return $this->subscriptionsFor($account, '')[0] ?? null;
     }
 
     /**
+     * The subscription an addon service currently owns.
+     *
      * @throws \Upmind\ProvisionBase\Exception\ProvisionFunctionError
      */
     private function findSubscription(array $account, string $subscriptionExternalId): array
     {
-        foreach ((array) ($account['subscriptions'] ?? []) as $subscription) {
-            if (($subscription['subscription_external_id'] ?? null) === $subscriptionExternalId) {
-                return $subscription;
-            }
+        $matches = $this->subscriptionsFor($account, $subscriptionExternalId);
+
+        if ($matches === []) {
+            throw ProvisionFunctionError::create('Subscription ' . $subscriptionExternalId . ' not found')
+                ->withData(['subscriptions' => $account['subscriptions'] ?? null]);
         }
 
-        throw ProvisionFunctionError::create('Subscription ' . $subscriptionExternalId . ' not found')
-            ->withData(['subscriptions' => $account['subscriptions'] ?? null]);
+        return $matches[0];
+    }
+
+    /**
+     * Subscriptions carrying the given external ID, the current one first: active
+     * before inactive, then newest before oldest.
+     *
+     * More than one can match. A tier change leaves the superseded subscription in
+     * place as cancelled, under the same external ID as its replacement, so picking
+     * the first in the API's order would eventually return a dead subscription.
+     *
+     * @return array<int, array> Empty when nothing matches
+     */
+    private function subscriptionsFor(array $account, string $subscriptionExternalId): array
+    {
+        $matches = array_values(array_filter(
+            (array) ($account['subscriptions'] ?? []),
+            function (array $subscription) use ($subscriptionExternalId): bool {
+                return (string) ($subscription['subscription_external_id'] ?? '') === $subscriptionExternalId;
+            }
+        ));
+
+        // "created" is a Y-m-d H:i:s string, which sorts chronologically as it stands.
+        usort($matches, function (array $a, array $b): int {
+            return [$b['status'] === 'active', $b['created']] <=> [$a['status'] === 'active', $a['created']];
+        });
+
+        return $matches;
     }
 
     private static function normaliseDomain(string $domain): string
