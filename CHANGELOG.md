@@ -2,6 +2,18 @@
 
 All notable changes to the package will be documented in this file.
 
+## [v1.5](https://github.com/upmind-automation/provision-provider-seo/releases/tag/v1.5) - 2026-12-30
+
+- Support RankingCoach addon packages (e.g. ads budgets) as an extra subscription on the
+  user holding the customer's existing subscription, instead of creating a new user
+- Scope RankingCoach suspend()/unSuspend()/terminate()/getStatus() to a single subscription
+  for addon services, leaving the customer's other subscriptions untouched
+- Fix RankingCoach changePackage() replacing an addon subscription instead of the base one
+- Reject changePackage() on an addon service, which `subscription_update` cannot express
+- Make RankingCoach create() idempotent for addons, so a retried request cannot duplicate
+  a billable subscription
+- Normalise whitespace in customer name before deriving RankingCoach firstname/lastname
+
 ## [v1.4.2](https://github.com/upmind-automation/provision-provider-seo/releases/tag/v1.4.2) - 2026-07-30
 
 - Remove incorrect validation of `customer_email` in RankingCoach create()
